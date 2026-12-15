@@ -59,9 +59,15 @@
   .note { font-size: 11px; color: var(--mute); text-align: center; padding: 0 12px 6px; }
   .note a { color: var(--mute); }
   @media (max-height: 600px) { #pad button { height: 54px; } .big { font-size: 22px; } }
+  .ledger { font-size: 12px; color: var(--mute); text-align: center; margin: -4px 0 10px; line-height: 1.5; }
+  /* 피드 카드 안에 붙일 때: 높이를 줄이고 부가 줄을 숨긴다 */
+  body.embed #app { height: 560px; min-height: 0; }
+  body.embed .note { display: none; }
+  noscript p { padding: 24px; text-align: center; }
 </style>
 </head>
 <body>
+<noscript><p>이 게임은 자바스크립트가 켜져 있어야 동작합니다.</p></noscript>
 <div id="app">
   <header>
     <div id="score" aria-live="polite">0</div>
@@ -106,6 +112,7 @@
         <div><b id="stBest">0</b>최고</div>
         <div><b id="stRound">1</b>이번 접속 판</div>
       </div>
+      <p class="ledger" id="ledger"></p>
       <p class="sub" id="overline"></p>
     </div>
   </div>
@@ -126,7 +133,19 @@
   const laneX = (i) => W / LANES * (i + 0.5);
 
   const $ = (id) => document.getElementById(id);
-  const cv = $("cv"), ctx = cv.getContext("2d");
+  const cv = $("cv"), ctx = cv.getContext && cv.getContext("2d");
+  if (!ctx) { // 캔버스를 못 그리는 아주 오래된 브라우저
+    $("readyhint").textContent = "이 브라우저는 게임 화면을 그릴 수 없습니다. 최신 브라우저에서 열어 주세요.";
+    return;
+  }
+  const params = new URLSearchParams(location.search);
+  if (params.has("embed")) document.body.classList.add("embed");
+  // 움직임을 줄이도록 설정한 사람, 그리고 프레임이 느린 단말에서는 흔들림·떠오르는 글자를 끈다.
+  const reduceMotion = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let slowFrames = 0, lowFx = reduceMotion;
+
+  // 동전 던지기는 이 함수 하나만 쓴다. ?check=1 로 열면 같은 함수를 10만 번 돌려 비율을 보여 준다.
+  const coin = () => Math.random() < 0.5;
   const layers = { ready: $("ready"), betting: $("betting"), flipping: $("flipping"), over: $("over") };
 
   // 저장소가 막힌 브라우저(사생활 보호 모드 등)에서도 게임은 돌아가야 한다.
@@ -135,6 +154,9 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
   };
   let best = Number(store.get("flip30.best", 0)) || 0;
+  // 이 기기에서만 쌓는 기록. 서버로 보내지 않는다. 판 수·선택 비율·동전 결과를 끝 화면에 그대로 보여 준다.
+  const blank = { rounds: 0, safe: 0, half: 0, all: 0, heads: 0, tosses: 0 };
+  let ledger = Object.assign({}, blank, store.get("flip30.ledger", {}));
   let roundsThisVisit = 0;
 
   let state = "ready"; // ready | playing | betting | flipping | over
@@ -180,12 +202,12 @@
 
   function addScore(d, x, y, color) {
     score = Math.max(0, score + d);
-    floaters.push({ text: (d >= 0 ? "+" : "") + Math.round(d), x, y, color, life: 700 });
+    if (!lowFx) floaters.push({ text: (d >= 0 ? "+" : "") + Math.round(d), x, y, color, life: 700 });
   }
 
   // ── 실수: 손실을 사용자가 고른다 ──
   function mistake() {
-    shake = 250;
+    if (!lowFx) shake = 250;
     if (score < 10) { // 걸 점수가 없으면 묻지 않는다
       floaters.push({ text: "아직 0점, 봐 줌", x: laneX(lane), y: PLAYER_Y - 40, color: "#ff5a5f", life: 800 });
       return;
@@ -197,7 +219,9 @@
 
   function resolveBet(kind) {
     if (state !== "betting") return;
-    const before = score, win = Math.random() < 0.5;
+    const before = score, win = coin();
+    ledger[kind]++;
+    if (kind !== "safe") { ledger.tosses++; if (win) ledger.heads++; }
     let after, label, color;
     if (kind === "safe") { after = score * 0.7; label = "−30% 받음"; color = "var(--safe)"; }
     else if (kind === "half") { after = win ? score * 1.3 : score * 0.4; label = win ? "뒤집기! +30%" : "아깝다 −60%"; color = win ? "var(--star)" : "var(--bomb)"; }
@@ -220,6 +244,13 @@
     $("stFlip").textContent = gambles.filter((f) => f.win).length + "/" + gambles.length;
     $("stBest").textContent = Math.round(best);
     $("stRound").textContent = roundsThisVisit;
+    ledger.rounds++; store.set("flip30.ledger", ledger);
+    const picks = ledger.safe + ledger.half + ledger.all;
+    const pct = (n) => picks ? Math.round(n / picks * 100) + "%" : "-";
+    $("ledger").textContent = "이 기기 누적 " + ledger.rounds + "판 · 실수 때 받기 " + pct(ledger.safe) +
+      " / 반만 " + pct(ledger.half) + " / 전부 " + pct(ledger.all) +
+      " · 동전 성공 " + ledger.heads + "/" + ledger.tosses +
+      (ledger.tosses ? " (" + Math.round(ledger.heads / ledger.tosses * 100) + "%)" : "");
     const swing = flips.reduce((m, f) => Math.max(m, Math.abs(f.to - f.from)), 0);
     $("overline").innerHTML = (flips.length
       ? "가장 크게 출렁인 순간 " + Math.round(swing) + "점. "
@@ -282,7 +313,10 @@
 
   // ── 루프 ──
   function tick(now) {
-    const dt = Math.min(50, now - (last || now)); last = now;
+    const raw = now - (last || now); last = now;
+    // 한 프레임을 50ms 로 끊어, 느린 단말에서도 물체가 충돌 판정을 건너뛰지 않게 한다.
+    const dt = Math.min(50, raw);
+    if (!lowFx && state === "playing" && raw > 40 && ++slowFrames > 30) lowFx = true;
     if (!document.hidden) {
       if (state === "playing") update(dt);
       else if (state === "betting") {
@@ -366,6 +400,12 @@
 
   fit(); hud();
   if (best) $("readyhint").textContent = "최고 " + best + "점 · 아무 방향키나 아래 버튼을 누르면 시작";
+  if (params.has("check")) {
+    let h = 0; const N = 100000;
+    for (let i = 0; i < N; i++) if (coin()) h++;
+    $("readyhint").textContent = "확률 점검: 게임과 같은 동전 함수 " + N.toLocaleString() + "번 → 성공 " +
+      (h / N * 100).toFixed(2) + "% (기대값 50%)";
+  }
   requestAnimationFrame(tick);
 })();
 </script>
