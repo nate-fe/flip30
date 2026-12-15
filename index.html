@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>뒤집기 30 — 실수한 순간, 내가 거는 만큼 뒤집힌다</title>
+<meta name="description" content="30초 3차선 미니게임. 폭탄에 맞은 순간 손실을 그냥 받을지, 반만 걸지, 전부 걸지 엄지 하나로 직접 정합니다.">
+<style>
+  :root {
+    --bg: #0f1222; --panel: #191d33; --ink: #f2f3f8; --mute: #9aa0bd;
+    --coin: #ffd84d; --bomb: #ff5a5f; --star: #7cf0c6; --me: #6ea8ff;
+    --safe: #8ab4ff; --half: #ffc15a; --all: #ff6b9a;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+  body { display: flex; justify-content: center; overscroll-behavior: none; }
+  #app { width: 100%; max-width: 420px; height: 100dvh; min-height: 520px; display: flex; flex-direction: column;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); user-select: none; touch-action: none; }
+  header { display: flex; align-items: center; gap: 10px; padding: 8px 12px 6px; }
+  #score { font-size: 22px; font-weight: 800; min-width: 72px; font-variant-numeric: tabular-nums; }
+  #timebar { flex: 1; height: 8px; background: #2a2f4d; border-radius: 4px; overflow: hidden; }
+  #timefill { height: 100%; width: 100%; background: linear-gradient(90deg, var(--star), var(--coin)); transition: width .1s linear; }
+  #timeleft { font-size: 14px; color: var(--mute); min-width: 32px; text-align: right; font-variant-numeric: tabular-nums; }
+  #stage { position: relative; flex: 1; min-height: 0; }
+  canvas { display: block; width: 100%; height: 100%; }
+
+  /* 위에 뜨는 화면: 엄지가 닿는 아래쪽에 모은다 */
+  .layer { position: absolute; inset: 0; display: none; flex-direction: column; justify-content: flex-end;
+    padding: 12px; background: linear-gradient(to top, rgba(15,18,34,.96) 45%, rgba(15,18,34,.35)); }
+  .layer.on { display: flex; }
+  .big { font-size: 26px; font-weight: 800; text-align: center; margin: 0 0 6px; }
+  .sub { font-size: 14px; color: var(--mute); text-align: center; margin: 0 0 12px; line-height: 1.45; }
+  .legend { display: flex; justify-content: center; gap: 18px; margin-bottom: 14px; font-size: 15px; }
+  .legend span { display: flex; align-items: center; gap: 6px; }
+  .dot { width: 16px; height: 16px; border-radius: 50%; display: inline-block; }
+
+  /* 실수했을 때 고르는 세 장 — 방향키 ← ↑ → 와 아래 버튼 자리를 그대로 맞춘다 */
+  #bets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .bet { border: 2px solid transparent; border-radius: 12px; padding: 10px 6px; background: var(--panel); color: var(--ink);
+    font: inherit; text-align: center; cursor: pointer; }
+  .bet b { display: block; font-size: 16px; margin-bottom: 4px; }
+  .bet small { display: block; font-size: 12px; color: var(--mute); line-height: 1.4; }
+  .bet .key { display: block; font-size: 18px; margin-bottom: 2px; }
+  .bet.safe { border-color: var(--safe); } .bet.half { border-color: var(--half); } .bet.all { border-color: var(--all); }
+  #betclock { height: 4px; background: #2a2f4d; border-radius: 2px; margin: 10px 0 0; overflow: hidden; }
+  #betclockfill { height: 100%; background: var(--safe); width: 100%; }
+
+  #flip { font-size: 40px; font-weight: 900; text-align: center; margin-bottom: 8px; }
+  #spark { width: 100%; height: 70px; display: block; margin-bottom: 8px; }
+  .stats { display: flex; justify-content: space-around; font-size: 13px; color: var(--mute); margin-bottom: 10px; }
+  .stats b { display: block; font-size: 18px; color: var(--ink); text-align: center; }
+
+  /* 아래 조작 버튼: 한 손 엄지 영역 */
+  #pad { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; padding: 8px 12px 12px; }
+  #pad button { height: 64px; border: 0; border-radius: 14px; background: var(--panel); color: var(--ink); font-size: 26px; cursor: pointer; }
+  #pad button:active { background: #2b3156; }
+  #pad button[data-k="up"] { font-size: 15px; font-weight: 700; }
+  .note { font-size: 11px; color: var(--mute); text-align: center; padding: 0 12px 6px; }
+  .note a { color: var(--mute); }
+  @media (max-height: 600px) { #pad button { height: 54px; } .big { font-size: 22px; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div id="score" aria-live="polite">0</div>
+    <div id="timebar"><div id="timefill"></div></div>
+    <div id="timeleft">30</div>
+  </header>
+
+  <div id="stage">
+    <canvas id="cv" aria-label="게임 화면"></canvas>
+
+    <div class="layer on" id="ready">
+      <p class="big">뒤집기 30</p>
+      <div class="legend">
+        <span><i class="dot" style="background:var(--coin)"></i>+10</span>
+        <span><i class="dot" style="background:var(--star)"></i>+50</span>
+        <span><i class="dot" style="background:var(--bomb)"></i>실수</span>
+      </div>
+      <p class="sub">◀ ▶ 로 줄을 바꿉니다. 폭탄에 맞으면 손실을 얼마나 걸지 <b>당신이</b> 정합니다.</p>
+      <p class="sub" id="readyhint">아무 방향키나 아래 버튼을 누르면 시작</p>
+    </div>
+
+    <div class="layer" id="betting" role="dialog" aria-label="실수 손실 정하기">
+      <p class="big" style="color:var(--bomb)">펑! <span id="betscore"></span></p>
+      <p class="sub">손실을 어떻게 할까요? 3초 안에 안 고르면 「받기」입니다.</p>
+      <div id="bets">
+        <button class="bet safe" data-bet="safe"><span class="key">◀</span><b>받기</b><small>확정 −30%</small></button>
+        <button class="bet half" data-bet="half"><span class="key">▲</span><b>반만 걸기</b><small>반반 확률<br>+30% / −60%</small></button>
+        <button class="bet all" data-bet="all"><span class="key">▶</span><b>전부 걸기</b><small>반반 확률<br>×2 / 0점</small></button>
+      </div>
+      <div id="betclock"><div id="betclockfill"></div></div>
+    </div>
+
+    <div class="layer" id="flipping">
+      <div id="flip"></div>
+    </div>
+
+    <div class="layer" id="over">
+      <p class="big" id="final"></p>
+      <canvas id="spark" aria-label="점수 흐름"></canvas>
+      <div class="stats">
+        <div><b id="stFlip">0</b>뒤집기</div>
+        <div><b id="stBest">0</b>최고</div>
+        <div><b id="stRound">1</b>이번 접속 판</div>
+      </div>
+      <p class="sub" id="overline"></p>
+    </div>
+  </div>
+
+  <div id="pad" aria-label="조작 버튼">
+    <button data-k="left" aria-label="왼쪽">◀</button>
+    <button data-k="up" aria-label="가운데 선택, 한 판 더">▲</button>
+    <button data-k="right" aria-label="오른쪽">▶</button>
+  </div>
+  <p class="note">방향키 ← ↑ → 또는 화면 좌우 스와이프 · 확률은 실제 50% (Math.random) · <a href="https://github.com/nate-fe/flip30">설명과 코드</a></p>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  const GAME_MS = 30000, BET_MS = 3000, FLIP_MS = 900;
+  const W = 360, H = 520, LANES = 3, PLAYER_Y = H - 60;
+  const laneX = (i) => W / LANES * (i + 0.5);
+
+  const $ = (id) => document.getElementById(id);
+  const cv = $("cv"), ctx = cv.getContext("2d");
+  const layers = { ready: $("ready"), betting: $("betting"), flipping: $("flipping"), over: $("over") };
+
+  // 저장소가 막힌 브라우저(사생활 보호 모드 등)에서도 게임은 돌아가야 한다.
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  };
+  let best = Number(store.get("flip30.best", 0)) || 0;
+  let roundsThisVisit = 0;
+
+  let state = "ready"; // ready | playing | betting | flipping | over
+  let lane = 1, drawX = laneX(1);
+  let score = 0, items = [], spawnAcc = 0;
+  let elapsed = 0, last = 0, betStart = 0, flipStart = 0, pausedAt = 0;
+  let history = [], flips = [], shake = 0, floaters = [];
+
+  function fit() {
+    const r = cv.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2); // 저사양 단말에서 픽셀을 과하게 그리지 않는다
+    cv.width = Math.max(1, Math.round(r.width * dpr));
+    cv.height = Math.max(1, Math.round(r.height * dpr));
+  }
+  window.addEventListener("resize", fit);
+
+  function show(name) {
+    for (const k in layers) layers[k].classList.toggle("on", k === name);
+  }
+
+  function start() {
+    state = "playing"; lane = 1; drawX = laneX(1);
+    score = 0; items = []; spawnAcc = 0; elapsed = 0; history = [[0, 0]]; flips = []; floaters = [];
+    roundsThisVisit++;
+    show(null); hud();
+  }
+
+  function hud() {
+    $("score").textContent = Math.round(score);
+    const left = Math.max(0, GAME_MS - elapsed);
+    $("timefill").style.width = (left / GAME_MS * 100) + "%";
+    $("timeleft").textContent = Math.ceil(left / 1000);
+  }
+
+  function spawn() {
+    const t = elapsed / GAME_MS;
+    const finale = GAME_MS - elapsed < 5000;
+    const r = Math.random();
+    let type = r < (finale ? 0.18 : 0.08) ? "star" : r < 0.32 ? "bomb" : "coin";
+    const l = Math.floor(Math.random() * LANES);
+    items.push({ type, lane: l, y: -20, speed: 240 + t * 220 });
+  }
+
+  function addScore(d, x, y, color) {
+    score = Math.max(0, score + d);
+    floaters.push({ text: (d >= 0 ? "+" : "") + Math.round(d), x, y, color, life: 700 });
+  }
+
+  // ── 실수: 손실을 사용자가 고른다 ──
+  function mistake() {
+    shake = 250;
+    if (score < 10) { // 걸 점수가 없으면 묻지 않는다
+      floaters.push({ text: "아직 0점, 봐 줌", x: laneX(lane), y: PLAYER_Y - 40, color: "#ff5a5f", life: 800 });
+      return;
+    }
+    state = "betting"; betStart = performance.now();
+    $("betscore").textContent = Math.round(score) + "점";
+    show("betting");
+  }
+
+  function resolveBet(kind) {
+    if (state !== "betting") return;
+    const before = score, win = Math.random() < 0.5;
+    let after, label, color;
+    if (kind === "safe") { after = score * 0.7; label = "−30% 받음"; color = "var(--safe)"; }
+    else if (kind === "half") { after = win ? score * 1.3 : score * 0.4; label = win ? "뒤집기! +30%" : "아깝다 −60%"; color = win ? "var(--star)" : "var(--bomb)"; }
+    else { after = win ? score * 2 : 0; label = win ? "대역전! ×2" : "전부 잃음"; color = win ? "var(--star)" : "var(--bomb)"; }
+    score = Math.round(after);
+    flips.push({ t: elapsed, kind, from: before, to: score, win: kind === "safe" ? null : win });
+    history.push([elapsed, score]);
+    $("flip").textContent = label; $("flip").style.color = color;
+    state = "flipping"; flipStart = performance.now();
+    show("flipping"); hud();
+  }
+
+  function end() {
+    state = "over";
+    history.push([GAME_MS, score]);
+    const isBest = score > best;
+    if (isBest) { best = score; store.set("flip30.best", best); }
+    $("final").textContent = Math.round(score) + "점" + (isBest && score > 0 ? " · 최고 기록!" : "");
+    const gambles = flips.filter((f) => f.kind !== "safe");
+    $("stFlip").textContent = gambles.filter((f) => f.win).length + "/" + gambles.length;
+    $("stBest").textContent = Math.round(best);
+    $("stRound").textContent = roundsThisVisit;
+    const swing = flips.reduce((m, f) => Math.max(m, Math.abs(f.to - f.from)), 0);
+    $("overline").innerHTML = (flips.length
+      ? "가장 크게 출렁인 순간 " + Math.round(swing) + "점. "
+      : "실수 없이 끝냈습니다. ") + "<b>▲ 한 판 더</b>";
+    show("over");
+    drawSpark();
+  }
+
+  function drawSpark() {
+    const c = $("spark"), r = c.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+    c.width = r.width * dpr; c.height = r.height * dpr;
+    const g = c.getContext("2d"); g.scale(dpr, dpr);
+    const w = r.width, h = r.height, max = Math.max(10, ...history.map((p) => p[1]));
+    const X = (t) => 4 + (w - 8) * t / GAME_MS, Y = (v) => h - 6 - (h - 12) * v / max;
+    g.strokeStyle = "#6ea8ff"; g.lineWidth = 2; g.beginPath();
+    history.forEach(([t, v], i) => (i ? g.lineTo(X(t), Y(v)) : g.moveTo(X(t), Y(v))));
+    g.stroke();
+    for (const f of flips) {
+      g.fillStyle = f.win === null ? "#8ab4ff" : f.win ? "#7cf0c6" : "#ff5a5f";
+      g.beginPath(); g.arc(X(f.t), Y(f.to), 4, 0, Math.PI * 2); g.fill();
+    }
+  }
+
+  // ── 입력: 방향키, 아래 버튼, 스와이프 모두 같은 세 동작으로 ──
+  function press(k) {
+    if (state === "ready") return start();
+    if (state === "over") { if (k === "up") start(); return; }
+    if (state === "betting") return resolveBet(k === "left" ? "safe" : k === "up" ? "half" : "all");
+    if (state === "playing") {
+      if (k === "left") lane = Math.max(0, lane - 1);
+      if (k === "right") lane = Math.min(LANES - 1, lane + 1);
+    }
+  }
+  const KEYS = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "up", " ": "up", Enter: "up" };
+  window.addEventListener("keydown", (e) => {
+    const k = KEYS[e.key]; if (!k) return;
+    e.preventDefault(); if (!e.repeat || state === "playing") press(k);
+  });
+  for (const b of document.querySelectorAll("#pad button")) {
+    b.addEventListener("pointerdown", (e) => { e.preventDefault(); press(b.dataset.k); });
+  }
+  for (const b of document.querySelectorAll(".bet")) {
+    b.addEventListener("pointerdown", (e) => { e.preventDefault(); resolveBet(b.dataset.bet); });
+  }
+  let sx = null;
+  $("stage").addEventListener("pointerdown", (e) => { sx = e.clientX; });
+  $("stage").addEventListener("pointerup", (e) => {
+    if (state === "ready") { sx = null; return start(); }
+    if (sx === null || state !== "playing") { sx = null; return; }
+    const dx = e.clientX - sx; sx = null;
+    if (Math.abs(dx) > 24) press(dx < 0 ? "left" : "right");
+    else press(e.clientX < $("stage").getBoundingClientRect().left + $("stage").clientWidth / 2 ? "left" : "right");
+  });
+
+  // 다른 앱으로 넘어가면 시간을 멈춘다. 30초는 실제로 플레이한 시간만 센다.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) pausedAt = performance.now();
+    else if (pausedAt) { const gap = performance.now() - pausedAt; betStart += gap; flipStart += gap; pausedAt = 0; last = performance.now(); }
+  });
+
+  // ── 루프 ──
+  function tick(now) {
+    const dt = Math.min(50, now - (last || now)); last = now;
+    if (!document.hidden) {
+      if (state === "playing") update(dt);
+      else if (state === "betting") {
+        elapsed += dt; // 고르는 동안에도 30초는 흐른다
+        const left = 1 - (now - betStart) / BET_MS;
+        $("betclockfill").style.width = Math.max(0, left * 100) + "%";
+        if (left <= 0) resolveBet("safe");
+        else if (elapsed >= GAME_MS) { resolveBet("safe"); }
+        hud();
+      } else if (state === "flipping") {
+        elapsed += dt; hud();
+        if (now - flipStart > FLIP_MS) { if (elapsed >= GAME_MS) end(); else { state = "playing"; show(null); } }
+      }
+      draw(dt);
+    }
+    requestAnimationFrame(tick);
+  }
+
+  function update(dt) {
+    elapsed += dt;
+    if (elapsed >= GAME_MS) { elapsed = GAME_MS; hud(); return end(); }
+    spawnAcc += dt;
+    const every = 520 - elapsed / GAME_MS * 260;
+    while (spawnAcc > every) { spawnAcc -= every; spawn(); }
+    for (const it of items) it.y += it.speed * dt / 1000;
+    for (const it of items) {
+      if (it.dead || it.lane !== lane || Math.abs(it.y - PLAYER_Y) > 26) continue;
+      it.dead = true;
+      if (it.type === "coin") addScore(10, laneX(lane), PLAYER_Y - 30, "#ffd84d");
+      else if (it.type === "star") addScore(50, laneX(lane), PLAYER_Y - 30, "#7cf0c6");
+      else { history.push([elapsed, score]); mistake(); break; }
+    }
+    items = items.filter((it) => !it.dead && it.y < H + 30);
+    if (state === "playing" && Math.round(elapsed / 500) !== Math.round((elapsed - dt) / 500)) history.push([elapsed, score]);
+    hud();
+  }
+
+  function draw(dt) {
+    const sw = cv.width, sh = cv.height, s = Math.min(sw / W, sh / H);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = "#0f1222"; ctx.fillRect(0, 0, sw, sh);
+    let ox = (sw - W * s) / 2, oy = (sh - H * s) / 2;
+    if (shake > 0) { shake -= dt; ox += (Math.random() - .5) * 8 * s; oy += (Math.random() - .5) * 8 * s; }
+    ctx.setTransform(s, 0, 0, s, ox, oy);
+    // 차선
+    ctx.strokeStyle = "#23284a"; ctx.lineWidth = 2;
+    for (let i = 1; i < LANES; i++) { ctx.beginPath(); ctx.moveTo(W / LANES * i, 0); ctx.lineTo(W / LANES * i, H); ctx.stroke(); }
+    // 막판 5초 표시
+    if (state !== "ready" && GAME_MS - elapsed < 5000 && state !== "over") {
+      ctx.fillStyle = "rgba(124,240,198,.08)"; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = "#7cf0c6"; ctx.font = "bold 14px system-ui"; ctx.textAlign = "center";
+      ctx.fillText("막판 5초 · ★ 자주 나옴", W / 2, 20);
+    }
+    for (const it of items) {
+      const x = laneX(it.lane);
+      ctx.beginPath();
+      if (it.type === "coin") { ctx.fillStyle = "#ffd84d"; ctx.arc(x, it.y, 13, 0, Math.PI * 2); ctx.fill(); }
+      else if (it.type === "star") { ctx.fillStyle = "#7cf0c6"; star(x, it.y, 16, 7); ctx.fill(); }
+      else { ctx.fillStyle = "#ff5a5f"; ctx.arc(x, it.y, 15, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x - 6, it.y - 6); ctx.lineTo(x + 6, it.y + 6);
+        ctx.moveTo(x + 6, it.y - 6); ctx.lineTo(x - 6, it.y + 6); ctx.stroke(); }
+    }
+    drawX += (laneX(lane) - drawX) * Math.min(1, dt / 60);
+    ctx.fillStyle = "#6ea8ff"; ctx.beginPath(); roundRect(drawX - 22, PLAYER_Y - 16, 44, 32, 10); ctx.fill();
+    for (const f of floaters) {
+      f.life -= dt; f.y -= dt * 0.05;
+      ctx.globalAlpha = Math.max(0, f.life / 700); ctx.fillStyle = f.color; ctx.font = "bold 18px system-ui"; ctx.textAlign = "center";
+      ctx.fillText(f.text, f.x, f.y);
+    }
+    ctx.globalAlpha = 1; floaters = floaters.filter((f) => f.life > 0);
+  }
+  function star(x, y, R, r) {
+    for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, d = i % 2 ? r : R;
+      i ? ctx.lineTo(x + Math.cos(a) * d, y + Math.sin(a) * d) : ctx.moveTo(x + Math.cos(a) * d, y + Math.sin(a) * d); }
+    ctx.closePath();
+  }
+  function roundRect(x, y, w, h, r) {
+    ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+
+  fit(); hud();
+  if (best) $("readyhint").textContent = "최고 " + best + "점 · 아무 방향키나 아래 버튼을 누르면 시작";
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
